@@ -1,0 +1,8 @@
+{
+  "name": "Remix SS Sweets \u0026 Restaurant",
+  "description": "An elegant, responsive website for SS Sweets \u0026 Restaurant with menu browsing, online ordering, cart management, and integrated payment gateway simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
