@@ -14,11 +14,20 @@ import {
   Camera,
   RefreshCw,
   Ban,
-  Radio
+  Radio,
+  FileSpreadsheet,
+  ExternalLink
 } from 'lucide-react';
-import { MenuItem } from './types';
+import { MenuItem, Order } from './types';
 import AdminLogin from './components/AdminLogin';
 import { isAdminEmail } from './lib/adminAuth';
+import {
+  GOOGLE_SHEET_URL,
+  getGoogleSheetsWebAppUrl,
+  setGoogleSheetsWebAppUrl,
+  syncOrdersFromCloud,
+  updateOrderStatusWithSync
+} from './lib/googleSheetsOrders';
 import { 
   subscribeToMenuUpdates, 
   updateProductImageSync, 
@@ -55,6 +64,43 @@ export default function AdminApp() {
   const [newSweetName, setNewSweetName] = useState('');
   const [newSweetImageResult, setNewSweetImageResult] = useState<CompressionResult | null>(null);
   const [isCompressingNew, setIsCompressingNew] = useState(false);
+
+  // Modal: Orders & Google Sheets Sync
+  const [isOrdersModalOpen, setIsOrdersModalOpen] = useState(false);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [isSyncingOrders, setIsSyncingOrders] = useState(false);
+  const [webAppUrlInput, setWebAppUrlInput] = useState(() => getGoogleSheetsWebAppUrl());
+
+  const handleSyncOrders = async () => {
+    setIsSyncingOrders(true);
+    try {
+      const synced = await syncOrdersFromCloud();
+      setOrders(synced);
+    } finally {
+      setIsSyncingOrders(false);
+    }
+  };
+
+  const handleSaveWebAppUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    setGoogleSheetsWebAppUrl(webAppUrlInput);
+    setFeedbackMessage({
+      type: 'success',
+      text: 'Google Sheets Sync URL Saved!',
+      subtext: webAppUrlInput.trim() ? 'New orders and status updates will sync live with Google Sheets.' : 'Cleared Google Sheets Web App URL.'
+    });
+    void handleSyncOrders();
+  };
+
+  const handleAdminOrderStatusChange = async (orderId: string, status: Order['status']) => {
+    const updated = await updateOrderStatusWithSync(orderId, status);
+    setOrders(updated);
+    setFeedbackMessage({
+      type: 'success',
+      text: `Order #${orderId.slice(-8).toUpperCase()} → ${status.replace('_', ' ').toUpperCase()}`,
+      subtext: 'Updated locally and synced to Google Sheets.'
+    });
+  };
 
   // Hidden file input refs for card uploads
   const fileInputRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
@@ -295,6 +341,17 @@ export default function AdminApp() {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <button
+            onClick={() => {
+              setIsOrdersModalOpen(true);
+              void handleSyncOrders();
+            }}
+            className="flex items-center gap-1 sm:gap-2 text-[10px] sm:text-xs font-black uppercase bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1.5 sm:px-4 sm:py-2.5 rounded-lg tracking-wider transition-colors duration-200 shadow-xs cursor-pointer"
+            title="Manage Orders & Google Sheets Sync"
+          >
+            <FileSpreadsheet className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            <span>Orders / Sheet</span>
+          </button>
           <button 
             onClick={() => { window.location.href = '/'; }}
             className="flex items-center gap-1 sm:gap-2 text-[10px] sm:text-xs font-black uppercase bg-slate-900 hover:bg-orange-600 text-white px-2 py-1.5 sm:px-4 sm:py-2.5 rounded-lg tracking-wider transition-colors duration-200 shadow-xs cursor-pointer"
@@ -753,6 +810,108 @@ export default function AdminApp() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Orders & Google Sheets Sync */}
+      {isOrdersModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-emerald-100 relative max-h-[90vh] flex flex-col">
+            <div className="flex justify-between items-center mb-4">
+              <div>
+                <h2 className="text-lg font-black text-slate-900 uppercase tracking-tight flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                  <span>Orders & Google Sheets</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 font-medium">Customer orders start as Pending; update to Completed here or in Google Sheets.</p>
+              </div>
+              <button
+                onClick={() => setIsOrdersModalOpen(false)}
+                className="p-2 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 mb-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <a
+                  href={GOOGLE_SHEET_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-700 hover:text-emerald-800 underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open SS Sweets Orders Google Sheet</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncOrders()}
+                  disabled={isSyncingOrders}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-200 text-emerald-700 text-[11px] font-bold hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOrders ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingOrders ? 'Syncing...' : 'Sync Now'}</span>
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveWebAppUrl} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={webAppUrlInput}
+                  onChange={(e) => setWebAppUrlInput(e.target.value)}
+                  placeholder="Paste Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec)"
+                  className="flex-1 bg-white border border-emerald-200 px-3 py-2 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase rounded-xl cursor-pointer shrink-0"
+                >
+                  Save URL
+                </button>
+              </form>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {orders.length === 0 ? (
+                <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                  <p className="text-xs font-bold text-slate-500 uppercase">No orders found yet</p>
+                </div>
+              ) : (
+                orders.map((order) => (
+                  <div key={order.id} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black text-slate-900 font-mono">#{order.id.slice(-8).toUpperCase()}</span>
+                        <span className="text-[11px] font-bold text-orange-600">₹{order.total}</span>
+                      </div>
+                      <p className="text-xs font-bold text-slate-700 truncate">{order.customerInfo.name} ({order.customerInfo.email})</p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {order.items.map((i) => `${i.menuItem.name} x${i.quantity}`).join(', ')}
+                      </p>
+                    </div>
+                    <select
+                      value={order.status}
+                      onChange={(e) => void handleAdminOrderStatusChange(order.id, e.target.value as Order['status'])}
+                      className={`px-3 py-2 rounded-xl text-xs font-black uppercase border cursor-pointer ${
+                        order.status === 'completed'
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : order.status === 'failed'
+                          ? 'bg-red-100 text-red-800 border-red-300'
+                          : 'bg-amber-100 text-amber-800 border-amber-300'
+                      }`}
+                    >
+                      <option value="pending">pending</option>
+                      <option value="processing">processing</option>
+                      <option value="out_for_delivery">out_for_delivery</option>
+                      <option value="completed">completed</option>
+                      <option value="failed">failed</option>
+                    </select>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}

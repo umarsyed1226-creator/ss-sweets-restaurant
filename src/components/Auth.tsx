@@ -26,11 +26,13 @@ import {
   Trash2,
   Filter,
   Eye,
-  EyeOff
+  EyeOff,
+  RefreshCw
 } from 'lucide-react';
 import { User, Order, MenuItem, Offer } from '../types';
 import { auth, googleProvider, signInWithPopup } from '../lib/firebase';
 import { isAdminEmail, isValidAdminCredentials } from '../lib/adminAuth';
+import { syncOrdersFromCloud, updateOrderStatusWithSync } from '../lib/googleSheetsOrders';
 
 interface AuthProps {
   currentUser: User | null;
@@ -117,20 +119,50 @@ export default function Auth({
       setEditPhone(phoneVal === '+91 99000 11223' ? '' : phoneVal);
       setEditAddress((addressVal === 'Google Smart Address, India' || addressVal === 'Smart Address, India') ? '' : addressVal);
       setEditAvatar(currentUser.avatar || '');
-
-      try {
-        const storedOrders = localStorage.getItem('ss_sweets_orders');
-        if (storedOrders) {
-          const parsed: Order[] = JSON.parse(storedOrders);
-          const filtered = parsed.filter(o => o.customerInfo.email.toLowerCase() === currentUser.email.toLowerCase());
-          setUserOrders(filtered);
-        }
-      } catch (e) {
-        console.error('Error parsing orders:', e);
-      }
-    } else {
-      setUserOrders([]);
     }
+  }, [currentUser]);
+
+  const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+
+  const refreshOrders = async (emailFilter?: string) => {
+    setIsRefreshingOrders(true);
+    try {
+      const synced = await syncOrdersFromCloud(emailFilter);
+      if (currentUser) {
+        setUserOrders(synced.filter(o => o.customerInfo.email.toLowerCase() === currentUser.email.toLowerCase()));
+        if (isAdminEmail(currentUser.email)) {
+          setAllOrders(synced);
+        }
+      }
+    } finally {
+      setIsRefreshingOrders(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!currentUser) {
+      setUserOrders([]);
+      return;
+    }
+
+    // Immediate local load followed by cloud/Google Sheets sync
+    try {
+      const storedOrders = localStorage.getItem('ss_sweets_orders');
+      if (storedOrders) {
+        const parsed: Order[] = JSON.parse(storedOrders);
+        setUserOrders(parsed.filter(o => o.customerInfo.email.toLowerCase() === currentUser.email.toLowerCase()));
+      }
+    } catch (e) {
+      console.error('Error parsing orders:', e);
+    }
+
+    void refreshOrders(isAdminEmail(currentUser.email) ? undefined : currentUser.email);
+
+    const intervalId = setInterval(() => {
+      void refreshOrders(isAdminEmail(currentUser.email) ? undefined : currentUser.email);
+    }, 15000);
+
+    return () => clearInterval(intervalId);
   }, [currentUser]);
 
   // Load admin data
@@ -148,10 +180,9 @@ export default function Auth({
     }
   }, [currentUser]);
 
-  const handleUpdateOrderStatus = (orderId: string, status: any) => {
-    const updated = allOrders.map(o => o.id === orderId ? { ...o, status } : o);
+  const handleUpdateOrderStatus = async (orderId: string, status: any) => {
+    const updated = await updateOrderStatusWithSync(orderId, status);
     setAllOrders(updated);
-    localStorage.setItem('ss_sweets_orders', JSON.stringify(updated));
     if (currentUser) {
       setUserOrders(updated.filter(o => o.customerInfo.email.toLowerCase() === currentUser.email.toLowerCase()));
     }
@@ -781,9 +812,20 @@ export default function Auth({
                   {/* TAB 2: MY ORDERS */}
                   {profileActiveTab === 'orders' && (
                     <div className="bg-white border border-[#ea580c]/10 p-6 sm:p-8 shadow-md rounded-2xl space-y-6">
-                      <h3 className="text-xl font-bold text-[#ea580c] border-b border-[#ea580c]/5 pb-3">
-                        My Orders
-                      </h3>
+                      <div className="flex items-center justify-between border-b border-[#ea580c]/5 pb-3">
+                        <h3 className="text-xl font-bold text-[#ea580c]">
+                          My Orders
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => void refreshOrders(currentUser?.email)}
+                          disabled={isRefreshingOrders}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-[#ea580c] text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingOrders ? 'animate-spin' : ''}`} />
+                          <span>{isRefreshingOrders ? 'Syncing...' : 'Refresh Status'}</span>
+                        </button>
+                      </div>
 
                       {userOrders.length === 0 ? (
                         <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">

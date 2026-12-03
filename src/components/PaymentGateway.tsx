@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { CreditCard, QrCode, DollarSign, ShieldCheck, Lock, Smartphone, RefreshCw, CheckCircle2, Copy, Printer, Check, Star, X } from 'lucide-react';
 import { CartItem, Order, MenuItem } from '../types';
 import { calculateDeliveryFee } from '../data';
+import { createOrderWithSync } from '../lib/googleSheetsOrders';
 
 interface PaymentGatewayProps {
   isOpen: boolean;
@@ -206,14 +207,8 @@ export default function PaymentGateway({
       createdAt: new Date().toISOString() // Use standard ISO format for date sorting, format nicely on receipt display
     };
 
-    // Save order in orders array in localStorage so the profile can read it
-    try {
-      const storedOrders = localStorage.getItem('ss_sweets_orders');
-      const orderList = storedOrders ? JSON.parse(storedOrders) : [];
-      localStorage.setItem('ss_sweets_orders', JSON.stringify([newOrder, ...orderList]));
-    } catch (e) {
-      console.error('Error saving order to localStorage:', e);
-    }
+    // Save order locally, in Firestore, and sync to Google Sheets (as pending)
+    void createOrderWithSync(newOrder);
 
     // Deduct stock for each cart item
     setMenuItems((prevItems) => {

@@ -1,0 +1,230 @@
+import { collection, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { db } from './firebase';
+import { Order } from '../types';
+
+export const GOOGLE_SPREADSHEET_ID = '1zcuQzRSoRKCcnUX4q-ASnFqGlVn9-Y2mxcxk7cCIEkE';
+export const GOOGLE_SHEET_URL = `https://docs.google.com/spreadsheets/d/${GOOGLE_SPREADSHEET_ID}/edit`;
+
+const ORDERS_STORAGE_KEY = 'ss_sweets_orders';
+const WEBAPP_URL_STORAGE_KEY = 'ss_sweets_gsheets_webapp_url';
+const FIRESTORE_ORDERS_COLLECTION = 'orders';
+
+const VALID_STATUSES: ReadonlySet<Order['status']> = new Set([
+  'pending',
+  'processing',
+  'out_for_delivery',
+  'completed',
+  'failed',
+]);
+
+function normalizeStatus(value?: string): Order['status'] {
+  const normalized = (value || 'pending').trim().toLowerCase().replace(/\s+/g, '_') as Order['status'];
+  return VALID_STATUSES.has(normalized) ? normalized : 'pending';
+}
+
+export function getGoogleSheetsWebAppUrl(): string {
+  try {
+    const saved = localStorage.getItem(WEBAPP_URL_STORAGE_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {}
+  const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  return metaEnv?.VITE_GOOGLE_SHEETS_WEBAPP_URL?.trim() || '';
+}
+
+export function setGoogleSheetsWebAppUrl(url: string): void {
+  try {
+    const trimmed = url.trim();
+    if (trimmed) {
+      localStorage.setItem(WEBAPP_URL_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.removeItem(WEBAPP_URL_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function loadLocalOrders(): Order[] {
+  try {
+    const raw = localStorage.getItem(ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalOrders(orders: Order[]): void {
+  try {
+    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+  } catch (e) {
+    console.error('Error saving orders to localStorage:', e);
+  }
+}
+
+/**
+ * Saves a newly placed order locally, in Firestore, and pushes it to Google Sheets (as pending).
+ */
+export async function createOrderWithSync(order: Order): Promise<void> {
+  const existing = loadLocalOrders();
+  const updated = [order, ...existing.filter((o) => o.id !== order.id)];
+  saveLocalOrders(updated);
+
+  // Sync to Firestore
+  try {
+    await setDoc(doc(db, FIRESTORE_ORDERS_COLLECTION, order.id), order);
+  } catch (e) {
+    console.warn('Firestore order save skipped:', e);
+  }
+
+  // Sync to Google Sheets Web App if configured
+  const webAppUrl = getGoogleSheetsWebAppUrl();
+  if (!webAppUrl) return;
+
+  try {
+    // Use text/plain to avoid CORS preflight with Google Apps Script Web Apps
+    await fetch(webAppUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'create', order }),
+    });
+  } catch (e) {
+    console.warn('Google Sheets order create sync failed:', e);
+  }
+}
+
+/**
+ * Updates order status locally, in Firestore, and in Google Sheets.
+ */
+export async function updateOrderStatusWithSync(orderId: string, status: Order['status']): Promise<Order[]> {
+  const existing = loadLocalOrders();
+  const updated = existing.map((o) => (o.id === orderId ? { ...o, status } : o));
+  saveLocalOrders(updated);
+
+  try {
+    await updateDoc(doc(db, FIRESTORE_ORDERS_COLLECTION, orderId), { status });
+  } catch (e) {
+    console.warn('Firestore order status update skipped:', e);
+  }
+
+  const webAppUrl = getGoogleSheetsWebAppUrl();
+  if (webAppUrl) {
+    try {
+      await fetch(webAppUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'updateStatus', orderId, status }),
+      });
+    } catch (e) {
+      console.warn('Google Sheets status update failed:', e);
+    }
+  }
+
+  return updated;
+}
+
+interface SheetOrderRow {
+  id: string;
+  createdAt?: string;
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  deliveryMethod?: 'delivery' | 'pickup';
+  address?: string;
+  itemsSummary?: string;
+  total?: number;
+  paymentMethod?: 'card' | 'upi' | 'cash';
+  status?: string;
+}
+
+/**
+ * Fetches latest order statuses from Google Sheets (and Firestore) and merges them
+ * with local orders so admin status changes in Google Sheets (e.g. pending -> completed)
+ * appear in the customer's My Orders profile.
+ */
+export async function syncOrdersFromCloud(emailFilter?: string): Promise<Order[]> {
+  const mergedMap = new Map<string, Order>();
+
+  for (const order of loadLocalOrders()) {
+    mergedMap.set(order.id, order);
+  }
+
+  // Merge Firestore orders if available
+  try {
+    const snapshot = await getDocs(collection(db, FIRESTORE_ORDERS_COLLECTION));
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data() as Order;
+      if (data && data.id) {
+        mergedMap.set(data.id, data);
+      }
+    });
+  } catch (e) {
+    console.warn('Firestore orders read skipped:', e);
+  }
+
+  // Merge Google Sheets orders (Google Sheets status wins as admin source of truth)
+  const webAppUrl = getGoogleSheetsWebAppUrl();
+  if (webAppUrl) {
+    try {
+      const separator = webAppUrl.includes('?') ? '&' : '?';
+      const url = emailFilter
+        ? `${webAppUrl}${separator}email=${encodeURIComponent(emailFilter)}`
+        : webAppUrl;
+
+      const response = await fetch(url, { method: 'GET' });
+      if (response.ok) {
+        const data = await response.json();
+        if (data && Array.isArray(data.orders)) {
+          for (const row of data.orders as SheetOrderRow[]) {
+            if (!row.id) continue;
+            const sheetStatus = normalizeStatus(row.status);
+            const existing = mergedMap.get(row.id);
+
+            if (existing) {
+              mergedMap.set(row.id, { ...existing, status: sheetStatus });
+            } else {
+              mergedMap.set(row.id, {
+                id: row.id,
+                items: [
+                  {
+                    menuItem: {
+                      id: 'sheet-item',
+                      name: row.itemsSummary || 'SS Sweets Order',
+                      description: '',
+                      price: Number(row.total || 0),
+                      category: 'sweets',
+                      isVeg: true,
+                    },
+                    quantity: 1,
+                  },
+                ],
+                customerInfo: {
+                  name: row.customerName || 'Customer',
+                  email: row.customerEmail || '',
+                  phone: row.customerPhone || '',
+                  address: row.address || '',
+                  deliveryMethod: row.deliveryMethod === 'pickup' ? 'pickup' : 'delivery',
+                },
+                subtotal: Number(row.total || 0),
+                tax: 0,
+                deliveryFee: 0,
+                total: Number(row.total || 0),
+                paymentMethod: row.paymentMethod || 'upi',
+                status: sheetStatus,
+                createdAt: row.createdAt || new Date().toISOString(),
+              });
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Google Sheets orders fetch failed:', e);
+    }
+  }
+
+  const merged = Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  saveLocalOrders(merged);
+  return merged;
+}
