@@ -16,7 +16,11 @@ import {
   Ban,
   Radio,
   FileSpreadsheet,
-  ExternalLink
+  ExternalLink,
+  ClipboardList,
+  Phone,
+  Mail,
+  MapPin
 } from 'lucide-react';
 import { MenuItem, Order } from './types';
 import AdminLogin from './components/AdminLogin';
@@ -65,10 +69,13 @@ export default function AdminApp() {
   const [newSweetImageResult, setNewSweetImageResult] = useState<CompressionResult | null>(null);
   const [isCompressingNew, setIsCompressingNew] = useState(false);
 
-  // Modal: Orders & Google Sheets Sync
+  // Admin Page Switcher & Orders State
+  const [activeAdminPage, setActiveAdminPage] = useState<'products' | 'orders'>('products');
   const [isOrdersModalOpen, setIsOrdersModalOpen] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [isSyncingOrders, setIsSyncingOrders] = useState(false);
+  const [orderSearchTerm, setOrderSearchTerm] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | Order['status']>('all');
   const [webAppUrlInput, setWebAppUrlInput] = useState(() => getGoogleSheetsWebAppUrl());
 
   const handleSyncOrders = async () => {
@@ -82,12 +89,16 @@ export default function AdminApp() {
   };
 
   useEffect(() => {
-    if (!isOrdersModalOpen) return;
+    void handleSyncOrders();
+  }, []);
+
+  useEffect(() => {
+    if (!isOrdersModalOpen && activeAdminPage !== 'orders') return;
     const intervalId = setInterval(() => {
       void handleSyncOrders();
     }, 15000);
     return () => clearInterval(intervalId);
-  }, [isOrdersModalOpen]);
+  }, [isOrdersModalOpen, activeAdminPage]);
 
   const handleSaveWebAppUrl = (e: React.FormEvent) => {
     e.preventDefault();
@@ -351,14 +362,14 @@ export default function AdminApp() {
         <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <button
             onClick={() => {
-              setIsOrdersModalOpen(true);
+              setActiveAdminPage('orders');
               void handleSyncOrders();
             }}
             className="flex items-center gap-1 sm:gap-2 text-[10px] sm:text-xs font-black uppercase bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1.5 sm:px-4 sm:py-2.5 rounded-lg tracking-wider transition-colors duration-200 shadow-xs cursor-pointer"
-            title="Manage Orders & Google Sheets Sync"
+            title="Open Order History & Google Sheets Sync"
           >
             <FileSpreadsheet className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-            <span>Orders / Sheet</span>
+            <span>Order History</span>
           </button>
           <button 
             onClick={() => { window.location.href = '/'; }}
@@ -408,16 +419,52 @@ export default function AdminApp() {
         </div>
       )}
 
-      {/* Navigation Subheader - Compact on Mobile */}
+      {/* Navigation Subheader - Page Switcher */}
       <nav className="bg-white border-b border-orange-100 sticky top-[45px] sm:top-[69px] z-30 shadow-xs px-3 sm:px-6">
-        <div className="flex items-center justify-between py-1.5 sm:py-2">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider bg-orange-600 text-white shadow-xs">
-            <Camera className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Product Manager</span>
+        <div className="flex items-center justify-between py-1.5 sm:py-2 gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveAdminPage('products')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                activeAdminPage === 'products'
+                  ? 'bg-orange-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-orange-50 hover:text-orange-600'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Product Manager</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveAdminPage('orders');
+                void handleSyncOrders();
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                activeAdminPage === 'orders'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Order History</span>
+              {orders.filter((o) => o.status === 'pending').length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-amber-400 text-slate-900">
+                  {orders.filter((o) => o.status === 'pending').length}
+                </span>
+              )}
+            </button>
           </div>
           <div className="flex items-center gap-2 sm:gap-3 text-[11px] sm:text-xs font-bold text-slate-500">
-            <span className="hidden sm:inline text-slate-400">Target: Max 1 MB ➔ ≤ 80 KB</span>
-            <span>Total: <span className="font-mono text-orange-600 font-black">{menuItems.length}</span></span>
+            {activeAdminPage === 'products' ? (
+              <>
+                <span className="hidden sm:inline text-slate-400">Target: Max 1 MB ➔ ≤ 80 KB</span>
+                <span>Total: <span className="font-mono text-orange-600 font-black">{menuItems.length}</span></span>
+              </>
+            ) : (
+              <span>Orders: <span className="font-mono text-emerald-600 font-black">{orders.length}</span></span>
+            )}
           </div>
         </div>
       </nav>
@@ -425,7 +472,231 @@ export default function AdminApp() {
       {/* Main Content */}
       <div className="flex flex-1 flex-col pb-8 sm:pb-12">
         <main className="flex-1 p-2.5 sm:p-6 max-w-7xl mx-auto w-full">
-          
+
+          {activeAdminPage === 'orders' ? (
+            <div className="space-y-4 sm:space-y-6 animate-fadeIn">
+              {/* Order History Header & Google Sheets Controls */}
+              <div className="bg-slate-900 rounded-2xl p-4 sm:p-6 text-white shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase tracking-widest font-extrabold text-emerald-400 bg-emerald-950 px-2.5 py-0.5 rounded-full">
+                      Google Sheets Sync
+                    </span>
+                    <span className="text-[10px] uppercase tracking-widest font-extrabold text-orange-400 bg-orange-950 px-2.5 py-0.5 rounded-full">
+                      Live Orders
+                    </span>
+                  </div>
+                  <h2 className="text-lg sm:text-2xl font-black uppercase tracking-tight">
+                    Customer Order History
+                  </h2>
+                  <p className="text-xs text-slate-300">
+                    Orders placed by customers appear as <strong className="text-amber-300">Pending</strong>. Marking an order <strong className="text-emerald-300">Completed</strong> updates Google Sheets &amp; the customer&apos;s My Orders profile.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={GOOGLE_SHEET_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black uppercase tracking-wider transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Google Sheet</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncOrders()}
+                    disabled={isSyncingOrders}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOrders ? 'animate-spin' : ''}`} />
+                    <span>{isSyncingOrders ? 'Fetching...' : 'Fetch from Google Sheets'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Summary Stats */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Orders</p>
+                  <p className="text-2xl font-black text-slate-900 mt-1">{orders.length}</p>
+                </div>
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow-xs">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-amber-700">Pending Orders</p>
+                  <p className="text-2xl font-black text-amber-800 mt-1">
+                    {orders.filter((o) => o.status === 'pending').length}
+                  </p>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 shadow-xs">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Completed Orders</p>
+                  <p className="text-2xl font-black text-emerald-800 mt-1">
+                    {orders.filter((o) => o.status === 'completed').length}
+                  </p>
+                </div>
+                <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4 shadow-xs">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-orange-700">Total Revenue</p>
+                  <p className="text-2xl font-black text-orange-800 mt-1 font-mono">
+                    ₹{orders.reduce((sum, o) => sum + Number(o.total || 0), 0)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Search & Status Filters */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={orderSearchTerm}
+                    onChange={(e) => setOrderSearchTerm(e.target.value)}
+                    placeholder="Search by Order ID, customer name, email, or phone..."
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['all', 'pending', 'processing', 'out_for_delivery', 'completed', 'failed'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setOrderStatusFilter(status)}
+                      className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer ${
+                        orderStatusFilter === status
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {status.replace(/_/g, ' ')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Orders List */}
+              {(() => {
+                const q = orderSearchTerm.trim().toLowerCase();
+                const filteredOrders = orders.filter((order) => {
+                  const matchesStatus = orderStatusFilter === 'all' || order.status === orderStatusFilter;
+                  const matchesQuery =
+                    !q ||
+                    order.id.toLowerCase().includes(q) ||
+                    order.customerInfo.name.toLowerCase().includes(q) ||
+                    order.customerInfo.email.toLowerCase().includes(q) ||
+                    order.customerInfo.phone.toLowerCase().includes(q);
+                  return matchesStatus && matchesQuery;
+                });
+
+                if (filteredOrders.length === 0) {
+                  return (
+                    <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center">
+                      <ClipboardList className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                      <p className="text-sm font-black uppercase text-slate-600">No Orders Found</p>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Customer orders will appear here automatically once placed or fetched from Google Sheets.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {filteredOrders.map((order) => (
+                      <div
+                        key={order.id}
+                        className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md transition-shadow flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-2 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black font-mono text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg">
+                              #{order.id.slice(-8).toUpperCase()}
+                            </span>
+                            <span
+                              className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${
+                                order.status === 'completed'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : order.status === 'failed'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {order.status.replace(/_/g, ' ')}
+                            </span>
+                            <span className="text-[11px] text-slate-400 font-mono">
+                              {new Date(order.createdAt).toLocaleString()}
+                            </span>
+                            <span className="text-xs font-black text-orange-600 font-mono ml-auto lg:ml-0">
+                              ₹{order.total} ({order.paymentMethod.toUpperCase()})
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-slate-600">
+                            <div className="flex items-center gap-1.5 truncate">
+                              <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span className="font-bold text-slate-800 truncate">{order.customerInfo.name}</span>
+                              <span className="text-slate-400 truncate">({order.customerInfo.email})</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 truncate">
+                              <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{order.customerInfo.phone || 'N/A'}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 truncate">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span className="truncate">
+                                {order.customerInfo.deliveryMethod === 'pickup'
+                                  ? 'Store Pickup'
+                                  : order.customerInfo.address || 'Delivery'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="bg-slate-50 rounded-xl px-3 py-2 text-xs text-slate-700 font-medium">
+                            {order.items
+                              .map((item) => {
+                                const weight = item.selectedWeight ? ` (${item.selectedWeight})` : '';
+                                return `${item.menuItem.name}${weight} x${item.quantity}`;
+                              })
+                              .join(' • ')}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {order.status !== 'completed' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleAdminOrderStatusChange(order.id, 'completed')}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider transition-colors cursor-pointer shadow-xs"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Mark Completed</span>
+                            </button>
+                          )}
+                          <select
+                            value={order.status}
+                            onChange={(e) =>
+                              void handleAdminOrderStatusChange(order.id, e.target.value as Order['status'])
+                            }
+                            className={`px-3 py-2 rounded-xl text-xs font-black uppercase border cursor-pointer ${
+                              order.status === 'completed'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                : order.status === 'failed'
+                                ? 'bg-red-50 text-red-800 border-red-300'
+                                : 'bg-amber-50 text-amber-800 border-amber-300'
+                            }`}
+                          >
+                            <option value="pending">pending</option>
+                            <option value="processing">processing</option>
+                            <option value="out_for_delivery">out_for_delivery</option>
+                            <option value="completed">completed</option>
+                            <option value="failed">failed</option>
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
           <div className="space-y-3 sm:space-y-8 animate-fadeIn">
             
             {/* Top Banner Accent - Compact on Mobile */}
@@ -682,6 +953,7 @@ export default function AdminApp() {
             </div>
 
           </div>
+          )}
 
         </main>
       </div>
