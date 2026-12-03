@@ -66,63 +66,75 @@ export function saveLocalOrders(orders: Order[]): void {
 }
 
 /**
- * Saves a newly placed order locally, in Firestore, and pushes it to Google Sheets (as pending).
+ * Saves a newly placed order locally, in Google Sheets (as pending), and in Firestore.
+ * Google Sheets sync runs independently so Firestore never blocks it.
  */
 export async function createOrderWithSync(order: Order): Promise<void> {
   const existing = loadLocalOrders();
   const updated = [order, ...existing.filter((o) => o.id !== order.id)];
   saveLocalOrders(updated);
 
-  // Sync to Firestore
-  try {
-    await setDoc(doc(db, FIRESTORE_ORDERS_COLLECTION, order.id), order);
-  } catch (e) {
-    console.warn('Firestore order save skipped:', e);
-  }
-
-  // Sync to Google Sheets Web App if configured
   const webAppUrl = getGoogleSheetsWebAppUrl();
-  if (!webAppUrl) return;
+  const sheetOrderPayload = {
+    id: order.id,
+    createdAt: order.createdAt,
+    customerInfo: order.customerInfo,
+    items: order.items.map((item) => ({
+      quantity: item.quantity,
+      selectedWeight: item.selectedWeight || '',
+      menuItem: {
+        id: item.menuItem.id,
+        name: item.menuItem.name,
+        price: item.menuItem.price,
+      },
+    })),
+    total: order.total,
+    paymentMethod: order.paymentMethod,
+    status: order.status,
+  };
 
-  try {
-    // Use text/plain to avoid CORS preflight with Google Apps Script Web Apps
-    await fetch(webAppUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'create', order }),
-    });
-  } catch (e) {
-    console.warn('Google Sheets order create sync failed:', e);
-  }
+  const sheetsPromise = webAppUrl
+    ? fetch(webAppUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'create', order: sheetOrderPayload }),
+      }).catch((e) => {
+        console.warn('Google Sheets order create sync failed:', e);
+      })
+    : Promise.resolve();
+
+  const firestoreOrder = JSON.parse(JSON.stringify(order)) as Order;
+  const firestorePromise = setDoc(doc(db, FIRESTORE_ORDERS_COLLECTION, order.id), firestoreOrder).catch((e) => {
+    console.warn('Firestore order save skipped:', e);
+  });
+
+  await Promise.allSettled([sheetsPromise, firestorePromise]);
 }
 
 /**
- * Updates order status locally, in Firestore, and in Google Sheets.
+ * Updates order status locally, in Google Sheets, and in Firestore.
  */
 export async function updateOrderStatusWithSync(orderId: string, status: Order['status']): Promise<Order[]> {
   const existing = loadLocalOrders();
   const updated = existing.map((o) => (o.id === orderId ? { ...o, status } : o));
   saveLocalOrders(updated);
 
-  try {
-    await updateDoc(doc(db, FIRESTORE_ORDERS_COLLECTION, orderId), { status });
-  } catch (e) {
-    console.warn('Firestore order status update skipped:', e);
-  }
-
   const webAppUrl = getGoogleSheetsWebAppUrl();
-  if (webAppUrl) {
-    try {
-      await fetch(webAppUrl, {
+  const sheetsPromise = webAppUrl
+    ? fetch(webAppUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: 'updateStatus', orderId, status }),
-      });
-    } catch (e) {
-      console.warn('Google Sheets status update failed:', e);
-    }
-  }
+      }).catch((e) => {
+        console.warn('Google Sheets status update failed:', e);
+      })
+    : Promise.resolve();
 
+  const firestorePromise = updateDoc(doc(db, FIRESTORE_ORDERS_COLLECTION, orderId), { status }).catch((e) => {
+    console.warn('Firestore order status update skipped:', e);
+  });
+
+  await Promise.allSettled([sheetsPromise, firestorePromise]);
   return updated;
 }
 
@@ -170,11 +182,10 @@ export async function syncOrdersFromCloud(emailFilter?: string): Promise<Order[]
   if (webAppUrl) {
     try {
       const separator = webAppUrl.includes('?') ? '&' : '?';
-      const url = emailFilter
-        ? `${webAppUrl}${separator}email=${encodeURIComponent(emailFilter)}`
-        : webAppUrl;
+      const emailParam = emailFilter ? `email=${encodeURIComponent(emailFilter)}&` : '';
+      const url = `${webAppUrl}${separator}${emailParam}t=${Date.now()}`;
 
-      const response = await fetch(url, { method: 'GET' });
+      const response = await fetch(url, { method: 'GET', cache: 'no-store' });
       if (response.ok) {
         const data = await response.json();
         if (data && Array.isArray(data.orders)) {

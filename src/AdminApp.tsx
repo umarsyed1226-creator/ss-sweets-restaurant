@@ -96,7 +96,7 @@ export default function AdminApp() {
     if (!isOrdersModalOpen && activeAdminPage !== 'orders') return;
     const intervalId = setInterval(() => {
       void handleSyncOrders();
-    }, 15000);
+    }, 5000);
     return () => clearInterval(intervalId);
   }, [isOrdersModalOpen, activeAdminPage]);
 
