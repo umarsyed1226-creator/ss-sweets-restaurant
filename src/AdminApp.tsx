@@ -81,6 +81,14 @@ export default function AdminApp() {
     }
   };
 
+  useEffect(() => {
+    if (!isOrdersModalOpen) return;
+    const intervalId = setInterval(() => {
+      void handleSyncOrders();
+    }, 15000);
+    return () => clearInterval(intervalId);
+  }, [isOrdersModalOpen]);
+
   const handleSaveWebAppUrl = (e: React.FormEvent) => {
     e.preventDefault();
     setGoogleSheetsWebAppUrl(webAppUrlInput);
