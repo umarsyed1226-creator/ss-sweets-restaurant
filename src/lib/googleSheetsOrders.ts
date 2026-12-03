@@ -5,7 +5,7 @@ import { Order } from '../types';
 export const GOOGLE_SPREADSHEET_ID = '1zcuQzRSoRKCcnUX4q-ASnFqGlVn9-Y2mxcxk7cCIEkE';
 export const GOOGLE_SHEET_URL = `https://docs.google.com/spreadsheets/d/${GOOGLE_SPREADSHEET_ID}/edit`;
 export const DEFAULT_GOOGLE_SHEETS_WEBAPP_URL =
-  'https://script.google.com/macros/s/AKfycbzYvhj7fq66SjpA0lnUGxruUtuL8d2_ztCtlxsYQ7b7mXZ_Qec3Z1kSy3kVY3WZR18Mnw/exec';
+  'https://script.google.com/macros/s/AKfycbw7Nr3qPxkh4yyYD8qatZnKpogdgH3_jePGJ-MHTPknFY641EhpMKkOc8ds1PBp_h9gTw/exec';
 
 const ORDERS_STORAGE_KEY = 'ss_sweets_orders';
 const WEBAPP_URL_STORAGE_KEY = 'ss_sweets_gsheets_webapp_url';
@@ -26,8 +26,10 @@ function normalizeStatus(value?: string): Order['status'] {
 
 export function getGoogleSheetsWebAppUrl(): string {
   try {
-    const saved = localStorage.getItem(WEBAPP_URL_STORAGE_KEY);
-    if (saved && saved.trim()) return saved.trim();
+    const saved = localStorage.getItem(WEBAPP_URL_STORAGE_KEY)?.trim();
+    if (saved && !saved.includes('AKfycbzYvhj7fq66SjpA0lnUGxruUtuL8d2_ztCtlxsYQ7b7mXZ_Qec3Z1kSy3kVY3WZR18Mnw')) {
+      return saved;
+    }
   } catch {}
   const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
   return metaEnv?.VITE_GOOGLE_SHEETS_WEBAPP_URL?.trim() || DEFAULT_GOOGLE_SHEETS_WEBAPP_URL;
