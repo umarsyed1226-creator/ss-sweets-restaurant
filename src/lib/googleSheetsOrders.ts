@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { Order } from '../types';
 
@@ -153,51 +153,57 @@ interface SheetOrderRow {
 }
 
 /**
- * Fetches latest order statuses from Google Sheets (and Firestore) and merges them
- * with local orders so admin status changes in Google Sheets (e.g. pending -> completed)
- * appear in the customer's My Orders profile.
+ * Fetches latest order statuses from Google Sheets and reconciles them with local orders.
+ * When Google Sheets responds with status "ok", it is treated as the authoritative source
+ * of truth so cleared/deleted rows are removed locally while preserving orders created
+ * within the last 15 seconds that may still be uploading.
  */
 export async function syncOrdersFromCloud(emailFilter?: string): Promise<Order[]> {
-  const mergedMap = new Map<string, Order>();
+  const localOrders = loadLocalOrders();
+  const localMap = new Map<string, Order>(localOrders.map((o) => [o.id, o]));
+  const normalizedFilter = emailFilter?.trim().toLowerCase();
 
-  for (const order of loadLocalOrders()) {
-    mergedMap.set(order.id, order);
-  }
-
-  // Merge Firestore orders if available
-  try {
-    const snapshot = await getDocs(collection(db, FIRESTORE_ORDERS_COLLECTION));
-    snapshot.forEach((docSnap) => {
-      const data = docSnap.data() as Order;
-      if (data && data.id) {
-        mergedMap.set(data.id, data);
-      }
-    });
-  } catch (e) {
-    console.warn('Firestore orders read skipped:', e);
-  }
-
-  // Merge Google Sheets orders (Google Sheets status wins as admin source of truth)
   const webAppUrl = getGoogleSheetsWebAppUrl();
   if (webAppUrl) {
     try {
       const separator = webAppUrl.includes('?') ? '&' : '?';
-      const emailParam = emailFilter ? `email=${encodeURIComponent(emailFilter)}&` : '';
+      const emailParam = normalizedFilter ? `email=${encodeURIComponent(normalizedFilter)}&` : '';
       const url = `${webAppUrl}${separator}${emailParam}t=${Date.now()}`;
 
       const response = await fetch(url, { method: 'GET', cache: 'no-store' });
       if (response.ok) {
         const data = await response.json();
-        if (data && Array.isArray(data.orders)) {
+        if (data && data.status === 'ok' && Array.isArray(data.orders)) {
+          const reconciledMap = new Map<string, Order>();
+
+          // Preserve orders belonging to other emails when filtering for a single customer
+          if (normalizedFilter) {
+            for (const order of localOrders) {
+              if (order.customerInfo.email.toLowerCase() !== normalizedFilter) {
+                reconciledMap.set(order.id, order);
+              }
+            }
+          }
+
+          // Preserve very recent local orders (< 15s old) in case POST is still in-flight
+          const now = Date.now();
+          for (const order of localOrders) {
+            const ageMs = now - new Date(order.createdAt).getTime();
+            const matchesScope = !normalizedFilter || order.customerInfo.email.toLowerCase() === normalizedFilter;
+            if (matchesScope && ageMs >= 0 && ageMs < 15000) {
+              reconciledMap.set(order.id, order);
+            }
+          }
+
           for (const row of data.orders as SheetOrderRow[]) {
             if (!row.id) continue;
             const sheetStatus = normalizeStatus(row.status);
-            const existing = mergedMap.get(row.id);
+            const existing = localMap.get(row.id);
 
             if (existing) {
-              mergedMap.set(row.id, { ...existing, status: sheetStatus });
+              reconciledMap.set(row.id, { ...existing, status: sheetStatus });
             } else {
-              mergedMap.set(row.id, {
+              reconciledMap.set(row.id, {
                 id: row.id,
                 items: [
                   {
@@ -229,6 +235,12 @@ export async function syncOrdersFromCloud(emailFilter?: string): Promise<Order[]
               });
             }
           }
+
+          const reconciled = Array.from(reconciledMap.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          saveLocalOrders(reconciled);
+          return reconciled;
         }
       }
     } catch (e) {
@@ -236,10 +248,7 @@ export async function syncOrdersFromCloud(emailFilter?: string): Promise<Order[]
     }
   }
 
-  const merged = Array.from(mergedMap.values()).sort(
+  return [...localOrders].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
-
-  saveLocalOrders(merged);
-  return merged;
 }
